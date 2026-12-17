@@ -10,7 +10,7 @@ library(dplyr)
 library(pheatmap)
 library(patchwork)
 library(ggplotify)
-library(rtracklayer)
+library(Iranges)
 
 ## Calculate the converage for memebers of the microbiome
 
@@ -397,93 +397,143 @@ contig.plot
 
 ### Annotate genes in A. pomorum contigs
 
+# Load GTF annotation
 gtf <- fread(
   "https://ftp.ncbi.nlm.nih.gov/genomes/all/GCF/000/193/245/GCF_000193245.1_ASM19324v1/GCF_000193245.1_ASM19324v1_genomic.gtf.gz",
-  sep="\t",
-  header=FALSE,
-  skip="#"
+  sep = "\t",
+  header = FALSE,
+  skip = "#"
 )
 
 setnames(
   gtf,
   c(
-    "chr","source","feature",
-    "start","end","score",
-    "strand","frame","attributes"
+    "dm001_chr", "source", "feature",
+    "start", "end", "score",
+    "strand", "frame", "attributes"
   )
 )
 
-head(gtf)
-
-genes <- gtf[gtf$type=="gene"]
-
-
-bam <- BamFile("sample.bam")
-
-head(scanBamHeader(bam)[[1]]$targets)
-
-dm001 <- readDNAStringSet("https://ftp.ncbi.nlm.nih.gov/genomes/all/GCF/000/193/245/GCF_000193245.1_ASM19324v1/GCF_000193245.1_ASM19324v1_genomic.fna.gz"
+# Load reference FASTA
+dm001 <- readDNAStringSet(
+  "https://ftp.ncbi.nlm.nih.gov/genomes/all/GCF/000/193/245/GCF_000193245.1_ASM19324v1/GCF_000193245.1_ASM19324v1_genomic.fna.gz"
 )
-ap <- readDNAStringSet("/scratch/xua9dg/A_pomorum.fasta")
 
+# Load your A. pomorum contigs
+ap <- readDNAStringSet(
+  "/scratch/xua9dg/A_pomorum.fasta"
+)
 
-map <- matches[
-  ,
-  .(
-    chr = contig,
-    dm001_chr = sub(" .*", "", dm001_contig)
-  )
+# Standardize FASTA names
+names(dm001) <- sub(" .*", "", names(dm001))
+names(ap) <- sub(" .*", "", names(ap))
+
+exact.matches <- data.table(
+  chr = names(ap),
+  dm001_chr = names(dm001)[
+    match(
+      as.character(ap),
+      as.character(dm001)
+    )
+  ]
+)
+
+# Keep exact sequence matches
+exact.matches <- exact.matches[
+  !is.na(dm001_chr)
 ]
 
+head(exact.matches)
 
-cov.dt <- merge(
-  cov.dt,
-  map,
+cov.annot <- copy(cov.dt)
+
+window.size <- 1500L
+
+cov.annot[, windowStart :=
+            as.integer(window * window.size + 1L)
+]
+
+cov.annot[, windowEnd :=
+            as.integer(windowStart + window.size - 1L)
+]
+
+cov.annot <- merge(
+  cov.annot,
+  exact.matches,
   by = "chr",
   all.x = TRUE
 )
 
-cov.dt[, start := window * 1500 + 1]
-cov.dt[, end := start + 1499]
-
-genes <- gtf[feature == "gene"]
-
-setnames(genes, "chr", "dm001_chr")
-
-head(cov.dt[, .(chr, dm001_chr, start, end)])
-
-genes <- gtf[feature == "gene"]
-
-setnames(genes, "chr", "dm001_chr")
+genes <- copy(
+  gtf[feature == "gene"]
+)
 
 genes[, gene_id :=
-        sub('.*gene_id "([^"]+)".*',
-            '\\1',
-            attributes)
+        sub(
+          '.*gene_id "([^"]+)".*',
+          '\\1',
+          attributes
+        )
 ]
+
+genes[!grepl('gene_id "', attributes),
+      gene_id := NA_character_]
 
 genes[, locus_tag :=
-        sub('.*locus_tag "([^"]+)".*',
-            '\\1',
-            attributes)
+        sub(
+          '.*locus_tag "([^"]+)".*',
+          '\\1',
+          attributes
+        )
 ]
 
-head(genes[, .(gene_id, locus_tag)])
+genes[!grepl('locus_tag "', attributes),
+      locus_tag := NA_character_]
 
-setkey(genes, dm001_chr, start, end)
+genes[, gene_name :=
+        sub(
+          '.*gene "([^"]+)".*',
+          '\\1',
+          attributes
+        )
+]
 
-key(genes)
+genes[!grepl('gene "', attributes),
+      gene_name := NA_character_]
 
-names(genes)
+cov.annot <- cov.annot[
+  !is.na(dm001_chr)
+]
+
+genes <- genes[
+  !is.na(gene_id) &
+    !is.na(dm001_chr)
+]
+
+setkey(
+  genes,
+  dm001_chr,
+  start,
+  end
+)
+
 
 annotated <- foverlaps(
-  cov.dt,
+  cov.annot,
   genes,
-  by.x = c("dm001_chr", "start", "end"),
-  by.y = c("dm001_chr", "start", "end"),
+  by.x = c(
+    "dm001_chr",
+    "windowStart",
+    "windowEnd"
+  ),
+  by.y = c(
+    "dm001_chr",
+    "start",
+    "end"
+  ),
+  type = "any",
   nomatch = NA
 )
-annotated
 
 #save(annotated, file="/scratch/xua9dg/A_pomorum/annotated.Rdata")
 load(file="/scratch/xua9dg/A_pomorum/annotated.Rdata")
