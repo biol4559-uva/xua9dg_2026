@@ -10,6 +10,7 @@ library(dplyr)
 library(pheatmap)
 library(patchwork)
 library(ggplotify)
+library(rtracklayer)
 
 ## Calculate the converage for memebers of the microbiome
 
